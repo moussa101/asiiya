@@ -1,0 +1,57 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { budgetTotal, canOpenBoard, createStore, shouldRecord, unassigned } from '../server/store.mjs'
+
+test('budget lines add up and the remainder is unassigned', () => {
+  const budget = { transport: 400, stay: 700, food: 200, buffer: 100, band: 2000 }
+  assert.equal(budgetTotal(budget), 1400)
+  assert.equal(unassigned(budget), 600)
+})
+
+test('the board stays closed until onboarding, and consent gates the corpus', () => {
+  assert.equal(canOpenBoard({ onboarded: false }), false)
+  assert.equal(canOpenBoard({ onboarded: true }), true)
+  assert.equal(shouldRecord(true), true)
+  assert.equal(shouldRecord(false), false)
+})
+
+test('two travelers keep separate boards and budgets', () => {
+  const store = createStore(mkdtempSync(join(tmpdir(), 'asiiya-store-')))
+  store.seedAdmin('info@asya-holidays.com', 'admin-secret')
+  const alpha = store.createTraveler('alpha@asya-holidays.com', 'alpha-secret')
+  const beta = store.createTraveler('beta@asya-holidays.com', 'beta-secret')
+  store.completeOnboarding(alpha.id, { homeCountry: 'Egypt', language: 'en', budgetBand: 2000, consentTrain: false, sharePlace: false })
+  store.completeOnboarding(beta.id, { homeCountry: 'Germany', language: 'de', budgetBand: 8000, consentTrain: true, sharePlace: true, lat: 50.1, lon: 11.5 })
+  store.saveBoard(alpha.id, [{ id: 'home', x: 10, y: 10, width: 40, height: 30, color: '#3DD6C6', label: 'Home' }])
+  store.saveBudget(beta.id, { transport: 100, stay: 200, food: 50, buffer: 25 })
+  assert.equal(store.boardFor(beta.id), null)
+  assert.equal(store.budgetFor(alpha.id).band, 2000)
+  assert.equal(store.surveyFor(alpha.id).lat, null)
+  assert.equal(store.surveyFor(beta.id).lat, 50.1)
+  assert.equal(store.appendCorpus({ consent: false, userId: alpha.id }), false)
+  assert.equal(store.corpusCount(), 0)
+  assert.equal(store.appendCorpus({ consent: true, userId: beta.id, space: { id: beta.id }, structures: [], envelope: { language: 'de' } }), true)
+  assert.equal(store.corpusCount(), 1)
+  const listed = store.listUsers()
+  assert.equal(listed.find((item) => item.id === beta.id).budgetTotal, 375)
+  assert.equal(listed.every((item) => item.passwordHash === undefined && item.email === undefined), true)
+  assert.equal(store.authenticate('alpha@asya-holidays.com', 'alpha-secret')?.id, alpha.id)
+  assert.equal(store.authenticate('alpha@asya-holidays.com', 'wrong'), null)
+  const saved = readFileSync(store.files.users, 'utf8')
+  assert.equal(saved.includes('@'), false)
+  assert.equal(saved.includes('alpha-secret'), false)
+})
+
+test('the German pack names Asiiya and covers the English keys', () => {
+  const pack = JSON.parse(readFileSync(new URL('../src/i18n/de.json', import.meta.url), 'utf8'))
+  assert.equal(pack.brand, 'Asiiya')
+  assert.equal(pack.desk.includes('Asiiya'), true)
+  for (const key of ['dashboard', 'budget', 'board', 'survey', 'downloadGerman', 'welcome']) {
+    assert.equal(typeof pack[key], 'string')
+    assert.equal(pack[key].length > 0, true)
+  }
+})
