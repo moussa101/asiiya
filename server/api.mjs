@@ -5,6 +5,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { callPypalm } from '../../jarvis/bridge/pypalm.mjs'
 import { readEnvFile } from './auth.mjs'
+import { askHer } from './chat.mjs'
 import { spotifyTheory } from './spotify.mjs'
 import { budgetTotal, canOpenBoard, createStore, shouldRecord, unassigned } from './store.mjs'
 
@@ -129,6 +130,12 @@ export function asyaApi() {
             const board = store.saveBoard(user.id, body.cards)
             if (!board) return send(res, 400, { ok: false, error: 'Asiiya could not save the board.' })
             return send(res, 200, { ok: true, board })
+          }
+
+          if (req.method === 'POST' && url === '/api/chat') {
+            const body = await readBody(req)
+            const chat = await askHer(body.text)
+            return send(res, chat.ok ? 200 : 422, chat)
           }
 
           if (req.method === 'POST' && url === '/api/theory') {

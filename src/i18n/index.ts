@@ -1,17 +1,28 @@
 import de from './de.json'
+import kk from './kk.json'
+import ru from './ru.json'
 import { enCopy, type Copy } from './en'
 
-export type Lang = 'en' | 'de'
+export type Lang = 'en' | 'de' | 'kk' | 'ru'
 
-export function copy(lang: Lang): Copy {
-  return lang === 'de' ? (de as Copy) : enCopy
+export const INSTALLED: { id: Lang; label: string }[] = [
+  { id: 'en', label: 'English' },
+  { id: 'de', label: 'Deutsch' },
+  { id: 'kk', label: 'Қазақша' },
+  { id: 'ru', label: 'Русский' },
+]
+
+const packs: Record<Lang, Copy> = {
+  en: enCopy,
+  de: de as Copy,
+  kk: kk as Copy,
+  ru: ru as Copy,
 }
 
-export function downloadGermanPack() {
-  const blob = new Blob([JSON.stringify(de, null, 2)], { type: 'application/json' })
-  const link = document.createElement('a')
-  link.href = URL.createObjectURL(blob)
-  link.download = 'asiiya-de.json'
-  link.click()
-  URL.revokeObjectURL(link.href)
+export function isLang(value: string | null): value is Lang {
+  return value === 'en' || value === 'de' || value === 'kk' || value === 'ru'
+}
+
+export function copy(lang: Lang): Copy {
+  return packs[lang]
 }

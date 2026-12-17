@@ -157,7 +157,7 @@ export function createStore(dir) {
       const share = input.consentTrain === true && input.sharePlace === true && Number.isFinite(Number(input.lat)) && Number.isFinite(Number(input.lon))
       const survey = {
         homeCountry: String(input.homeCountry ?? '').slice(0, 80),
-        language: ['ar', 'en', 'de'].includes(input.language) ? input.language : 'en',
+        language: ['ar', 'en', 'de', 'kk', 'ru'].includes(input.language) ? input.language : 'en',
         month: '',
         partySize: 1,
         consent: input.consentTrain === true,
