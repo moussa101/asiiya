@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { copy, downloadGermanPack, type Lang } from './i18n'
+import { INSTALLED, copy, isLang, type Lang } from './i18n'
 import { DEFAULT_CARDS, PALETTE, SPACE, type Card } from './scene'
 
-type View = 'signin' | 'onboard' | 'dashboard' | 'budget' | 'survey' | 'board' | 'reading' | 'theory' | 'users' | 'corpus'
+type View = 'signin' | 'onboard' | 'dashboard' | 'budget' | 'survey' | 'board' | 'reading' | 'theory' | 'chat' | 'users' | 'corpus'
 type User = { id: string; role: 'admin' | 'traveler'; onboarded: boolean }
 type Budget = { transport: number; stay: number; food: number; buffer: number; band: number }
 type Survey = {
@@ -25,16 +25,24 @@ type Me = {
   canOpenBoard: boolean
 }
 
-const VIEWS = ['dashboard', 'budget', 'board', 'survey', 'reading', 'theory', 'users', 'corpus'] as const
+const VIEWS = ['dashboard', 'budget', 'board', 'survey', 'reading', 'theory', 'chat', 'users', 'corpus'] as const
 
 function Mark() {
   return (
     <svg className="mark" viewBox="0 0 36 36" aria-hidden="true">
-      <path d="M6 28 L18 8 L30 28" fill="none" stroke="#3DD6C6" strokeWidth="2.2" />
-      <path d="M18 16 L18 30" fill="none" stroke="#3DD6C6" strokeWidth="2.2" />
-      <path d="M8 30 C14 22, 22 22, 30 14" fill="none" stroke="#3DD6C6" strokeWidth="1.4" />
+      <path d="M6 28 L18 8 L30 28" fill="none" stroke="#520002" strokeWidth="2.2" />
+      <path d="M18 16 L18 30" fill="none" stroke="#520002" strokeWidth="2.2" />
+      <path d="M8 30 C14 22, 22 22, 30 14" fill="none" stroke="#520002" strokeWidth="1.4" />
     </svg>
   )
+}
+
+function inkOn(hex: string) {
+  const n = Number.parseInt(hex.slice(1), 16)
+  const r = (n >> 16) & 255
+  const g = (n >> 8) & 255
+  const b = n & 255
+  return (r * 299 + g * 587 + b * 114) / 1000 > 160 ? '#121212' : '#F4EFEC'
 }
 
 function authHeaders(token: string) {
@@ -43,7 +51,7 @@ function authHeaders(token: string) {
 
 export function App() {
   const storedLang = (typeof localStorage !== 'undefined' && localStorage.getItem('asiiya-lang')) || 'en'
-  const [lang, setLang] = useState<Lang>(storedLang === 'de' ? 'de' : 'en')
+  const [lang, setLang] = useState<Lang>(isLang(storedLang) ? storedLang : 'en')
   const text = copy(lang)
   const [view, setView] = useState<View>('signin')
   const [email, setEmail] = useState('info@asya-holidays.com')
@@ -56,7 +64,7 @@ export function App() {
   const cardsRef = useRef<Card[]>(DEFAULT_CARDS)
   const [budget, setBudget] = useState<Budget>({ transport: 0, stay: 0, food: 0, buffer: 0, band: 0 })
   const [homeCountry, setHomeCountry] = useState('')
-  const [tripLang, setTripLang] = useState<'ar' | 'en' | 'de'>('en')
+  const [tripLang, setTripLang] = useState<'ar' | 'en' | 'de' | 'kk' | 'ru'>('en')
   const [step, setStep] = useState(0)
   const [sharePlace, setSharePlace] = useState(false)
   const [consent, setConsent] = useState(false)
@@ -68,6 +76,8 @@ export function App() {
   const [corpusCount, setCorpusCount] = useState(0)
   const [playlist, setPlaylist] = useState('')
   const [theory, setTheory] = useState<{ holds: boolean; title: string; mae: number; eigenMse: number; randomMse: number; energy: number } | null>(null)
+  const [note, setNote] = useState('')
+  const [reply, setReply] = useState('')
   const [travelerEmail, setTravelerEmail] = useState('')
   const [travelerPassword, setTravelerPassword] = useState('')
   const boardRef = useRef<HTMLDivElement | null>(null)
@@ -75,6 +85,7 @@ export function App() {
 
   useEffect(() => {
     localStorage.setItem('asiiya-lang', lang)
+    document.documentElement.lang = lang
   }, [lang])
 
   function applyMe(body: Me, nextToken = token) {
@@ -320,12 +331,16 @@ export function App() {
         <div className="brand">
           <Mark />
           <div className="word">{text.brand}</div>
+          <span className="version">v{__APP_VERSION__}</span>
         </div>
         <div className="tools">
-          <button type="button" className="ghost" onClick={() => setLang(lang === 'de' ? 'en' : 'de')}>
-            {lang === 'de' ? text.english : text.german}
-          </button>
-          <button type="button" className="ghost" onClick={downloadGermanPack}>{text.downloadGerman}</button>
+          <div className="langs" role="group" aria-label={text.language}>
+            {INSTALLED.map((item) => (
+              <button key={item.id} type="button" className={lang === item.id ? 'nav-on' : 'ghost'} onClick={() => setLang(item.id)}>
+                {item.label}
+              </button>
+            ))}
+          </div>
           <p className="kicker">{text.kicker}</p>
         </div>
       </header>
@@ -371,10 +386,12 @@ export function App() {
             <>
               <label>{text.homeCountry}<input value={homeCountry} onChange={(event) => setHomeCountry(event.target.value)} required /></label>
               <label>{text.language}
-                <select value={tripLang} onChange={(event) => setTripLang(event.target.value as 'ar' | 'en' | 'de')}>
+                <select value={tripLang} onChange={(event) => setTripLang(event.target.value as 'ar' | 'en' | 'de' | 'kk' | 'ru')}>
                   <option value="en">{text.english}</option>
                   <option value="de">{text.german}</option>
-                  <option value="ar">ar</option>
+                  <option value="kk">{text.kazakh}</option>
+                  <option value="ru">{text.russian}</option>
+                  <option value="ar">{text.arabic}</option>
                 </select>
               </label>
             </>
@@ -445,13 +462,13 @@ export function App() {
           </div>
           <div className="board" ref={boardRef}>
             <svg className="flight" viewBox="0 0 640 80" aria-hidden="true">
-              <path d="M40 58 C 180 8, 360 8, 600 50" fill="none" stroke="#3DD6C6" strokeWidth="1.5" strokeDasharray="5 7" />
+              <path d="M40 58 C 180 8, 360 8, 600 50" fill="none" stroke="#520002" strokeWidth="1.5" strokeDasharray="5 7" />
             </svg>
             {cards.map((card) => (
               <div
                 key={card.id}
                 className="stop"
-                style={{ left: `${(card.x / SPACE.width) * 100}%`, top: `${(card.y / SPACE.height) * 100}%`, background: card.color }}
+                style={{ left: `${(card.x / SPACE.width) * 100}%`, top: `${(card.y / SPACE.height) * 100}%`, background: card.color, color: inkOn(card.color) }}
                 onPointerDown={(event) => {
                   dragId.current = card.id
                   event.currentTarget.setPointerCapture(event.pointerId)
@@ -521,6 +538,44 @@ export function App() {
         </form>
       ) : null}
 
+      {view === 'chat' && me ? (
+        <form className="card narrow talk" onSubmit={async (event) => {
+          event.preventDefault()
+          const said = note.trim()
+          if (!said) return
+          setBusy(true)
+          setError('')
+          setReply('')
+          try {
+            const response = await fetch('/api/chat', {
+              method: 'POST',
+              headers: authHeaders(token),
+              body: JSON.stringify({ text: said }),
+            })
+            const body = await response.json() as { ok?: boolean; reply?: string; error?: string }
+            if (!response.ok || !body.reply) {
+              setError(body.error || text.unreachable)
+              return
+            }
+            setReply(body.reply)
+            setNote('')
+          } catch {
+            setError(text.unreachable)
+          } finally {
+            setBusy(false)
+          }
+        }}>
+          <p className="kicker">{text.chat}</p>
+          <h2>{text.brand}</h2>
+          <label>{text.say}
+            <textarea value={note} maxLength={280} onChange={(event) => setNote(event.target.value)} />
+          </label>
+          {error ? <p className="error">{error}</p> : null}
+          {reply ? <p className="reply">{reply}</p> : null}
+          <button type="submit" disabled={busy || !note.trim()}>{text.send}</button>
+        </form>
+      ) : null}
+
       {view === 'reading' && me ? (
         <section className="card">
           <p className="kicker">03 · {text.reading}</p>
@@ -563,11 +618,13 @@ export function App() {
       <section className="swatches">
         <p className="kicker">{text.colour}</p>
         <div className="usage" aria-hidden="true">
-          <i style={{ width: '46%', background: '#3DD6C6' }} />
-          <i style={{ width: '18%', background: '#FFFFFF' }} />
-          <i style={{ width: '14%', background: '#E6E9EF' }} />
-          <i style={{ width: '12%', background: '#E9DCC3' }} />
-          <i style={{ width: '10%', background: '#FF6F4D' }} />
+          <i style={{ width: '18%', background: '#520002' }} />
+          <i style={{ width: '14%', background: '#72080C' }} />
+          <i style={{ width: '14%', background: '#635852' }} />
+          <i style={{ width: '14%', background: '#121212' }} />
+          <i style={{ width: '16%', background: '#F4EFEC' }} />
+          <i style={{ width: '14%', background: '#BBAB9C' }} />
+          <i style={{ width: '10%', background: '#3A050F' }} />
         </div>
         <ul>
           {PALETTE.map((swatch) => (

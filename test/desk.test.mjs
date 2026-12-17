@@ -46,12 +46,14 @@ test('two travelers keep separate boards and budgets', () => {
   assert.equal(saved.includes('alpha-secret'), false)
 })
 
-test('the German pack names Asiiya and covers the English keys', () => {
-  const pack = JSON.parse(readFileSync(new URL('../src/i18n/de.json', import.meta.url), 'utf8'))
-  assert.equal(pack.brand, 'Asiiya')
-  assert.equal(pack.desk.includes('Asiiya'), true)
-  for (const key of ['dashboard', 'budget', 'board', 'survey', 'downloadGerman', 'welcome']) {
-    assert.equal(typeof pack[key], 'string')
-    assert.equal(pack[key].length > 0, true)
+test('English, German, Kazakh, and Russian are installed with the same words', () => {
+  const source = readFileSync(new URL('../src/i18n/en.ts', import.meta.url), 'utf8')
+  const english = [...source.matchAll(/^  (\w+):/gm)].map((match) => match[1])
+  for (const name of ['de.json', 'kk.json', 'ru.json']) {
+    const pack = JSON.parse(readFileSync(new URL(`../src/i18n/${name}`, import.meta.url), 'utf8'))
+    assert.deepEqual(Object.keys(pack).sort(), [...english].sort())
+    assert.equal(pack.brand, 'Asiiya')
+    assert.equal(pack.desk.includes('Asiiya'), true)
+    assert.equal(pack.downloadGerman, undefined)
   }
 })
