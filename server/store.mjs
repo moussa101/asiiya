@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { emailMac, hashPassword, loadPepper, verifyPassword } from './hasher.mjs'
 
@@ -35,17 +35,24 @@ function readJson(path, fallback) {
 }
 
 function writeJson(path, value) {
-  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+  chmodSync(path, 0o600)
 }
 
+export const CORPUS_LIMIT = 2000
+
 export function createStore(dir) {
-  mkdirSync(dir, { recursive: true })
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  chmodSync(dir, 0o700)
   const files = {
     users: join(dir, 'users.json'),
     boards: join(dir, 'boards.json'),
     budgets: join(dir, 'budgets.json'),
     surveys: join(dir, 'surveys.json'),
     corpus: join(dir, 'corpus.jsonl'),
+  }
+  for (const path of [...Object.values(files), join(dir, 'pepper'), join(dir, 'her-voice.sealed.json'), join(dir, 'show.sealed.json')]) {
+    if (existsSync(path)) chmodSync(path, 0o600)
   }
 
   function users() {
@@ -60,8 +67,15 @@ export function createStore(dir) {
   function surveys() {
     return readJson(files.surveys, {})
   }
+  function corpusCount() {
+    if (!existsSync(files.corpus)) return 0
+    const text = readFileSync(files.corpus, 'utf8').trim()
+    if (!text) return 0
+    return text.split('\n').length
+  }
 
   const pepper = loadPepper(dir)
+  const dummyHash = hashPassword(randomBytes(18).toString('hex'))
 
   function publicUser(user) {
     return {
@@ -116,7 +130,8 @@ export function createStore(dir) {
     authenticate(email, password) {
       const mac = emailMac(pepper, email)
       const user = users().find((item) => item.emailMac === mac)
-      if (!user || !verifyPassword(password, user.passwordHash)) return null
+      const ok = verifyPassword(password, user?.passwordHash || dummyHash)
+      if (!user || !ok) return null
       return publicUser(user)
     },
     getUser(id) {
@@ -218,6 +233,7 @@ export function createStore(dir) {
     },
     appendCorpus(record) {
       if (!shouldRecord(record?.consent)) return false
+      if (corpusCount() >= CORPUS_LIMIT) return false
       const line = {
         at: new Date().toISOString(),
         userId: record.userId,
@@ -226,13 +242,9 @@ export function createStore(dir) {
         envelope: record.envelope ?? null,
       }
       appendFileSync(files.corpus, `${JSON.stringify(line)}\n`, 'utf8')
+      chmodSync(files.corpus, 0o600)
       return true
     },
-    corpusCount() {
-      if (!existsSync(files.corpus)) return 0
-      const text = readFileSync(files.corpus, 'utf8').trim()
-      if (!text) return 0
-      return text.split('\n').length
-    },
+    corpusCount,
   }
 }

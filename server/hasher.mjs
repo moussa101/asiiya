@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
+import { scrubbedEnv } from './env.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SOURCE = join(ROOT, 'hasher', 'hasher.c')
@@ -11,7 +12,7 @@ const BINARY = join(ROOT, 'hasher', 'asiiya-hash')
 export function hasherBinary() {
   if (!existsSync(BINARY)) {
     mkdirSync(dirname(BINARY), { recursive: true })
-    const built = spawnSync('clang', ['-O2', '-o', BINARY, SOURCE], { encoding: 'utf8' })
+    const built = spawnSync('clang', ['-O2', '-o', BINARY, SOURCE], { encoding: 'utf8', env: scrubbedEnv() })
     if (built.status !== 0) {
       throw new Error('The password hasher could not be built.')
     }
@@ -20,7 +21,7 @@ export function hasherBinary() {
 }
 
 function run(args, input) {
-  const result = spawnSync(hasherBinary(), args, { input, encoding: 'utf8' })
+  const result = spawnSync(hasherBinary(), args, { input, encoding: 'utf8', env: scrubbedEnv() })
   return result
 }
 
@@ -46,5 +47,6 @@ export function loadPepper(dir) {
   mkdirSync(dir, { recursive: true })
   const path = join(dir, 'pepper')
   if (!existsSync(path)) writeFileSync(path, randomBytes(32).toString('hex'), { mode: 0o600 })
+  chmodSync(path, 0o600)
   return readFileSync(path, 'utf8').trim()
 }

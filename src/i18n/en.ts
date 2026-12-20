@@ -8,6 +8,7 @@ const en = {
   enter: 'Enter',
   checking: 'Checking',
   signInFailed: 'That sign-in was not accepted.',
+  signOut: 'Sign out',
   unreachable: 'Asiiya is not reachable.',
   onboarding: 'Onboarding',
   welcome: 'Welcome to Asiiya',

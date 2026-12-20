@@ -3,6 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { scrubbedEnv } from './env.mjs'
+import { deskPython } from './pypalm-root.mjs'
+
+const ART_LIMIT = 2_000_000
 
 const PLAYLIST = /playlist[/:]([A-Za-z0-9]+)/
 
@@ -11,8 +15,50 @@ export function playlistId(url) {
   return match ? match[1] : null
 }
 
+export function allowedArtUrl(value) {
+  try {
+    const url = new URL(String(value ?? ''))
+    if (url.protocol !== 'https:') return null
+    const host = url.hostname.toLowerCase()
+    if (host === 'i.scdn.co' || host === 'mosaic.scdn.co' || host.endsWith('.scdn.co') || host.endsWith('.spotifycdn.com')) {
+      return url
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+async function fetchArt(fetchImpl, start) {
+  let current = allowedArtUrl(start)
+  if (!current) return null
+  for (let hop = 0; hop < 4; hop += 1) {
+    const response = await fetchImpl(current.href, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (response.status >= 300 && response.status < 400) {
+      const next = response.headers.get('location')
+      if (!next) return null
+      current = allowedArtUrl(new URL(next, current).href)
+      if (!current) return null
+      continue
+    }
+    return response
+  }
+  return null
+}
+
+async function artBytes(response) {
+  const declared = Number(response.headers.get('content-length'))
+  if (Number.isFinite(declared) && declared > ART_LIMIT) return null
+  const bytes = Buffer.from(await response.arrayBuffer())
+  if (bytes.length === 0 || bytes.length > ART_LIMIT) return null
+  return bytes
+}
+
 function pythonBin() {
-  return join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'pypalm', '.venv', 'bin', 'python')
+  return deskPython() || join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'pypalm', '.venv', 'bin', 'python')
 }
 
 function imageTheory(bytes) {
@@ -51,7 +97,7 @@ total = float((singular ** 2).sum())
 energy = float((singular[:rank] ** 2).sum() / max(total, 1e-12))
 print(json.dumps({"mae": mae, "exact": bool(np.array_equal(flat, restored)), "eigenMse": round(mse, 6), "randomMse": round(random_mse, 6), "energy": round(energy, 4)}))
 `
-  const result = spawnSync(pythonBin(), ['-c', script, file], { encoding: 'utf8' })
+  const result = spawnSync(pythonBin(), ['-c', script, file], { encoding: 'utf8', env: scrubbedEnv(), timeout: 15_000 })
   rmSync(dir, { recursive: true, force: true })
   if (result.status !== 0) return null
   const line = result.stdout.trim().split('\n').pop()
@@ -62,12 +108,26 @@ export async function spotifyTheory(url, fetchImpl = fetch) {
   const id = playlistId(url)
   if (!id) return { ok: false, error: 'That is not a Spotify playlist.' }
   const page = `https://open.spotify.com/playlist/${id}`
-  const meta = await fetchImpl(`https://open.spotify.com/oembed?url=${encodeURIComponent(page)}`)
+  let meta
+  try {
+    meta = await fetchImpl(`https://open.spotify.com/oembed?url=${encodeURIComponent(page)}`, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+    })
+  } catch {
+    return { ok: false, error: 'Spotify did not return that playlist.' }
+  }
   if (!meta.ok) return { ok: false, error: 'Spotify did not return that playlist.' }
   const body = await meta.json()
-  const art = await fetchImpl(body.thumbnail_url)
-  if (!art.ok) return { ok: false, error: 'Spotify art could not be read.' }
-  const bytes = Buffer.from(await art.arrayBuffer())
+  let art
+  try {
+    art = await fetchArt(fetchImpl, body.thumbnail_url)
+  } catch {
+    return { ok: false, error: 'Spotify art could not be read.' }
+  }
+  if (!art?.ok) return { ok: false, error: 'Spotify art could not be read.' }
+  const bytes = await artBytes(art)
+  if (!bytes) return { ok: false, error: 'Spotify art could not be read.' }
   const theory = imageTheory(bytes)
   if (!theory) return { ok: false, error: 'The theory check could not finish.' }
   const holds = theory.exact && theory.mae === 0 && theory.eigenMse < theory.randomMse

@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFileSync } from 'node:fs'
-import { budgetTotal, canOpenBoard, createStore, shouldRecord, unassigned } from '../server/store.mjs'
+import { CORPUS_LIMIT, budgetTotal, canOpenBoard, createStore, shouldRecord, unassigned } from '../server/store.mjs'
 
 test('budget lines add up and the remainder is unassigned', () => {
   const budget = { transport: 400, stay: 700, food: 200, buffer: 100, band: 2000 }
@@ -41,9 +41,19 @@ test('two travelers keep separate boards and budgets', () => {
   assert.equal(listed.every((item) => item.passwordHash === undefined && item.email === undefined), true)
   assert.equal(store.authenticate('alpha@asya-holidays.com', 'alpha-secret')?.id, alpha.id)
   assert.equal(store.authenticate('alpha@asya-holidays.com', 'wrong'), null)
+  assert.equal(store.authenticate('missing@asya-holidays.com', 'alpha-secret'), null)
   const saved = readFileSync(store.files.users, 'utf8')
   assert.equal(saved.includes('@'), false)
   assert.equal(saved.includes('alpha-secret'), false)
+})
+
+test('the corpus stops at the row limit', () => {
+  const store = createStore(mkdtempSync(join(tmpdir(), 'asiiya-corpus-')))
+  for (let index = 0; index < CORPUS_LIMIT; index += 1) {
+    assert.equal(store.appendCorpus({ consent: true, userId: 'u1', space: { id: 'u1' }, structures: [] }), true)
+  }
+  assert.equal(store.appendCorpus({ consent: true, userId: 'u1', space: { id: 'u1' }, structures: [] }), false)
+  assert.equal(store.corpusCount(), CORPUS_LIMIT)
 })
 
 test('English, German, Kazakh, and Russian are installed with the same words', () => {

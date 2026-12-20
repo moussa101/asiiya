@@ -103,6 +103,20 @@ export function App() {
     else if (view === 'signin' || view === 'onboard') setView('dashboard')
   }
 
+  async function signOut() {
+    try {
+      if (token) await fetch('/api/logout', { method: 'POST', headers: authHeaders(token) })
+    } catch {
+      // The local session still ends if the desk does not answer.
+    }
+    sessionStorage.removeItem('asiiya-token')
+    setToken('')
+    setMe(null)
+    setPassword('')
+    setError('')
+    setView('signin')
+  }
+
   async function signIn(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
@@ -352,6 +366,7 @@ export function App() {
               {text[item]}
             </button>
           ))}
+          <button type="button" className="ghost" onClick={() => { void signOut() }}>{text.signOut}</button>
         </nav>
       ) : null}
 
