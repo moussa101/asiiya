@@ -70,7 +70,11 @@ import json, sys
 from pathlib import Path
 import numpy as np
 from PIL import Image
-image = np.asarray(Image.open(sys.argv[1]).convert("RGB"), dtype=np.uint8)
+Image.MAX_IMAGE_PIXELS = 4_000_000
+opened = Image.open(sys.argv[1])
+if opened.width * opened.height > 4_000_000:
+    raise SystemExit(1)
+image = np.asarray(opened.convert("RGB"), dtype=np.uint8)
 flat = np.ascontiguousarray(image).reshape(-1)
 restored = np.packbits(np.unpackbits(flat))
 mae = float(np.mean(np.abs(flat.astype(np.int16) - restored.astype(np.int16))))

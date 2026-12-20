@@ -4,9 +4,11 @@ Asiiya is a simple desk for ordinary tourism. People from anywhere plan a trip, 
 
 The name on every screen is Asiiya. The German pack uses that same name.
 
+The Hof documentation, including the papers from Hof and the psychological side of the studies, is [hof.md](hof.md).
+
 ## Method
 
-The build follows Dr. Peter Nürnberg's working method already used on pypalm.
+The build follows Dr. Peter Nürnberg's working method already used on pypalm. The Hof papers behind the board, the reading, and the psychological side of the studies are listed in [hof.md](hof.md).
 
 - One vertical slice at a time.
 - An acceptance check names what a person can observe.

@@ -129,9 +129,14 @@ export function createStore(dir) {
     },
     authenticate(email, password) {
       const mac = emailMac(pepper, email)
-      const user = users().find((item) => item.emailMac === mac)
+      const list = users()
+      const user = list.find((item) => item.emailMac === mac)
       const ok = verifyPassword(password, user?.passwordHash || dummyHash)
       if (!user || !ok) return null
+      if (!String(user.passwordHash).startsWith('pbkdf2-sha256:600000:')) {
+        user.passwordHash = hashPassword(password)
+        writeJson(files.users, list)
+      }
       return publicUser(user)
     },
     getUser(id) {

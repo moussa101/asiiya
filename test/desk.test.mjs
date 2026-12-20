@@ -1,10 +1,23 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { pbkdf2Sync, randomBytes } from 'node:crypto'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readFileSync } from 'node:fs'
+import { hashPassword, verifyPassword } from '../server/hasher.mjs'
 import { CORPUS_LIMIT, budgetTotal, canOpenBoard, createStore, shouldRecord, unassigned } from '../server/store.mjs'
+
+test('new password hashes use 600000 rounds and still verify', () => {
+  const stored = hashPassword('round-check')
+  assert.equal(stored.startsWith('pbkdf2-sha256:600000:'), true)
+  assert.equal(verifyPassword('round-check', stored), true)
+  assert.equal(verifyPassword('wrong', stored), false)
+  const salt = randomBytes(16)
+  const dk = pbkdf2Sync('old-pass', salt, 210000, 32, 'sha256')
+  const older = `pbkdf2-sha256:210000:${salt.toString('hex')}:${dk.toString('hex')}`
+  assert.equal(verifyPassword('old-pass', older), true)
+})
 
 test('budget lines add up and the remainder is unassigned', () => {
   const budget = { transport: 400, stay: 700, food: 200, buffer: 100, band: 2000 }

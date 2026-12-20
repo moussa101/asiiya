@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomBytes } from 'node:crypto'
@@ -10,7 +10,8 @@ const SOURCE = join(ROOT, 'hasher', 'hasher.c')
 const BINARY = join(ROOT, 'hasher', 'asiiya-hash')
 
 export function hasherBinary() {
-  if (!existsSync(BINARY)) {
+  const stale = !existsSync(BINARY) || statSync(SOURCE).mtimeMs > statSync(BINARY).mtimeMs
+  if (stale) {
     mkdirSync(dirname(BINARY), { recursive: true })
     const built = spawnSync('clang', ['-O2', '-o', BINARY, SOURCE], { encoding: 'utf8', env: scrubbedEnv() })
     if (built.status !== 0) {

@@ -107,6 +107,7 @@ export function asyaApi() {
         res.setHeader('X-Content-Type-Options', 'nosniff')
         res.setHeader('X-Frame-Options', 'DENY')
         res.setHeader('Referrer-Policy', 'no-referrer')
+        res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' ws://localhost:5174 ws://127.0.0.1:5174; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
         next()
       })
       server.middlewares.use(async (req, res, next) => {
@@ -114,6 +115,10 @@ export function asyaApi() {
         if (!url?.startsWith('/api/')) return next()
         try {
           if (req.method === 'POST' && url === '/api/login') {
+            const now = Date.now()
+            for (const [token, session] of sessions) {
+              if (session.exp <= now) sessions.delete(token)
+            }
             if (!loginLimit(clientKey(req))) return send(res, 429, { ok: false, error: 'Wait a moment and try again.' })
             const body = await readBody(req)
             const user = store.authenticate(body.email, body.password)
@@ -229,7 +234,7 @@ export function asyaApi() {
               ok: result.ok === true,
               say: result.say ?? '',
               structures: result.structures ?? [],
-              error: result.ok ? undefined : result.error,
+              error: result.ok ? undefined : 'The board could not be read.',
             })
           }
 
