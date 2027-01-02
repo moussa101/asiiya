@@ -6,7 +6,8 @@
 #include <string.h>
 #include <stdint.h>
 
-#define ITERATIONS 210000
+#define ITERATIONS 600000
+#define MIN_ROUNDS 210000
 #define SALT_LEN 16
 #define DK_LEN 32
 
@@ -52,7 +53,7 @@ static int from_hex(const char *text, unsigned char *out, size_t n) {
   return 0;
 }
 
-static int derive(const unsigned char *password, size_t pw_len, const unsigned char *salt, unsigned char *dk) {
+static int derive(const unsigned char *password, size_t pw_len, const unsigned char *salt, int rounds, unsigned char *dk) {
   CCCryptorStatus status = CCKeyDerivationPBKDF(
     kCCPBKDF2,
     (const char *)password,
@@ -60,7 +61,7 @@ static int derive(const unsigned char *password, size_t pw_len, const unsigned c
     salt,
     SALT_LEN,
     kCCPRFHmacAlgSHA256,
-    ITERATIONS,
+    rounds,
     dk,
     DK_LEN
   );
@@ -80,7 +81,7 @@ static int cmd_hash(void) {
   }
   fclose(random);
   unsigned char dk[DK_LEN];
-  if (derive(password, pw_len, salt, dk) != 0) {
+  if (derive(password, pw_len, salt, ITERATIONS, dk) != 0) {
     free(password);
     return 1;
   }
@@ -100,7 +101,7 @@ static int cmd_verify(const char *stored) {
   int rounds = 0;
   char salt_hex[SALT_LEN * 2 + 1];
   char dk_hex[DK_LEN * 2 + 1];
-  if (sscanf(stored, "pbkdf2-sha256:%d:%32s:%64s", &rounds, salt_hex, dk_hex) != 3 || rounds != ITERATIONS) {
+  if (sscanf(stored, "pbkdf2-sha256:%d:%32s:%64s", &rounds, salt_hex, dk_hex) != 3 || rounds < MIN_ROUNDS || rounds > ITERATIONS) {
     free(password);
     return 1;
   }
@@ -111,7 +112,7 @@ static int cmd_verify(const char *stored) {
     free(password);
     return 1;
   }
-  if (derive(password, pw_len, salt, actual) != 0) {
+  if (derive(password, pw_len, salt, rounds, actual) != 0) {
     free(password);
     return 1;
   }
