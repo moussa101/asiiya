@@ -1,10 +1,4 @@
-import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { scrubbedEnv } from './env.mjs'
-import { deskPython } from './pypalm-root.mjs'
+import { imageTheory } from './theory.mjs'
 
 const ART_LIMIT = 2_000_000
 
@@ -55,57 +49,6 @@ async function artBytes(response) {
   const bytes = Buffer.from(await response.arrayBuffer())
   if (bytes.length === 0 || bytes.length > ART_LIMIT) return null
   return bytes
-}
-
-function pythonBin() {
-  return deskPython() || join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'pypalm', '.venv', 'bin', 'python')
-}
-
-function imageTheory(bytes) {
-  const dir = mkdtempSync(join(tmpdir(), 'asiiya-art-'))
-  const file = join(dir, 'art')
-  writeFileSync(file, bytes)
-  const script = `
-import json, sys
-from pathlib import Path
-import numpy as np
-from PIL import Image
-Image.MAX_IMAGE_PIXELS = 4_000_000
-opened = Image.open(sys.argv[1])
-if opened.width * opened.height > 4_000_000:
-    raise SystemExit(1)
-image = np.asarray(opened.convert("RGB"), dtype=np.uint8)
-flat = np.ascontiguousarray(image).reshape(-1)
-restored = np.packbits(np.unpackbits(flat))
-mae = float(np.mean(np.abs(flat.astype(np.int16) - restored.astype(np.int16))))
-gray = image.mean(axis=2).astype(np.float64) / 255.0
-patch = 8
-height, width = gray.shape
-height -= height % patch
-width -= width % patch
-gray = gray[:height, :width]
-rows = [gray[y:y+patch, x:x+patch].reshape(-1) for y in range(0, height, patch) for x in range(0, width, patch)]
-matrix = np.stack(rows)
-mean = matrix.mean(axis=0)
-centered = matrix - mean
-_, singular, vt = np.linalg.svd(centered, full_matrices=False)
-rank = min(8, vt.shape[0])
-recon = (centered @ vt[:rank].T) @ vt[:rank]
-mse = float(np.mean((centered - recon) ** 2))
-rng = np.random.default_rng(0)
-basis = rng.normal(size=(centered.shape[1], rank))
-q, _ = np.linalg.qr(basis)
-random_recon = (centered @ q[:, :rank]) @ q[:, :rank].T
-random_mse = float(np.mean((centered - random_recon) ** 2))
-total = float((singular ** 2).sum())
-energy = float((singular[:rank] ** 2).sum() / max(total, 1e-12))
-print(json.dumps({"mae": mae, "exact": bool(np.array_equal(flat, restored)), "eigenMse": round(mse, 6), "randomMse": round(random_mse, 6), "energy": round(energy, 4)}))
-`
-  const result = spawnSync(pythonBin(), ['-c', script, file], { encoding: 'utf8', env: scrubbedEnv(), timeout: 15_000 })
-  rmSync(dir, { recursive: true, force: true })
-  if (result.status !== 0) return null
-  const line = result.stdout.trim().split('\n').pop()
-  return JSON.parse(line)
 }
 
 export async function spotifyTheory(url, fetchImpl = fetch) {

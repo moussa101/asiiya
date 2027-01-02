@@ -1,6 +1,5 @@
 /**
- * Hide a payload the way pypalm hides a privileged message:
- * HMAC-SHA256 over the body (see pypalm.security.mac), with AES-256-GCM
+ * Hide a payload with HMAC-SHA256 over the body and AES-256-GCM
  * so the body itself is not readable. The MAC is checked in constant time.
  */
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'

@@ -1,33 +1,27 @@
-/** Default worldwide trip. x and y are box centers for the parser. */
+/** Default trip. An empty label shows the stop's own name. */
 
-export const SPACE = { id: 'trip', width: 640, height: 220 }
-
-export type Card = {
-  id: string
-  x: number
-  y: number
-  width: number
-  height: number
-  color: string
-  label: string
-  step: string
-}
+export type Card = { id: 'home' | 'outbound' | 'stay' | 'return'; label: string }
 
 export const DEFAULT_CARDS: Card[] = [
-  { id: 'home', x: 80, y: 110, width: 48, height: 36, color: '#F4EFEC', label: 'Home', step: '01' },
-  { id: 'outbound', x: 160, y: 110, width: 48, height: 36, color: '#BBAB9C', label: 'Outbound', step: '02' },
-  { id: 'stay', x: 240, y: 110, width: 48, height: 36, color: '#635852', label: 'Stay', step: '03' },
-  { id: 'return', x: 320, y: 110, width: 48, height: 36, color: '#520002', label: 'Return', step: '04' },
+  { id: 'home', label: '' },
+  { id: 'outbound', label: '' },
+  { id: 'stay', label: '' },
+  { id: 'return', label: '' },
 ]
 
-export const PALETTE = [
-  { name: 'Garnet', hex: '#520002' },
-  { name: 'Maroon', hex: '#72080C' },
-  { name: 'Doe', hex: '#635852' },
-  { name: 'Ink', hex: '#121212' },
-  { name: 'Sand', hex: '#F4EFEC' },
-  { name: 'Taupe', hex: '#BBAB9C' },
-  { name: 'Wine', hex: '#3A050F' },
-]
+// Older boards saved the English stop names as labels.
+const OLD_LABELS = { home: 'Home', outbound: 'Outbound', stay: 'Stay', return: 'Return' }
 
-export const BANDS = [500, 1000, 2000, 4000, 8000]
+export function loadCards(saved: Card[] | null): Card[] {
+  return DEFAULT_CARDS.map(({ id }) => {
+    const label = saved?.find((card) => card.id === id)?.label ?? ''
+    return { id, label: label === OLD_LABELS[id] ? '' : label }
+  })
+}
+
+export type Currency = 'EUR' | 'EGP'
+
+export const BANDS: Record<Currency, number[]> = {
+  EUR: [500, 1000, 2000, 4000, 8000],
+  EGP: [25000, 50000, 100000, 200000, 400000],
+}

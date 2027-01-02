@@ -1,0 +1,9 @@
+{
+  "name": "Asiiya: Plan Your Trip to Egypt",
+  "short_name": "Asiiya",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0A0F10",
+  "theme_color": "#0A0F10",
+  "icons": [{ "src": "/brand/mark.png", "sizes": "251x256", "type": "image/png" }]
+}

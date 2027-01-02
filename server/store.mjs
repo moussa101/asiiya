@@ -1,9 +1,10 @@
-import { randomBytes } from 'node:crypto'
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createHmac, randomBytes } from 'node:crypto'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { CURRENCIES, convert } from './rates.mjs'
 import { emailMac, hashPassword, loadPepper, verifyPassword } from './hasher.mjs'
 
-export const EMPTY_BUDGET = { transport: 0, stay: 0, food: 0, buffer: 0, band: 0 }
+export const EMPTY_BUDGET = { transport: 0, stay: 0, food: 0, buffer: 0, band: 0, currency: 'EUR' }
 
 export function budgetTotal(budget) {
   return ['transport', 'stay', 'food', 'buffer'].reduce((sum, key) => {
@@ -22,10 +23,6 @@ export function canOpenBoard(user) {
   return Boolean(user?.onboarded)
 }
 
-export function shouldRecord(consent) {
-  return consent === true
-}
-
 function readJson(path, fallback) {
   try {
     return JSON.parse(readFileSync(path, 'utf8'))
@@ -35,44 +32,136 @@ function readJson(path, fallback) {
 }
 
 function writeJson(path, value) {
-  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
-  chmodSync(path, 0o600)
+  const temp = `${path}.tmp`
+  writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
+  chmodSync(temp, 0o600)
+  renameSync(temp, path)
 }
 
-export const CORPUS_LIMIT = 2000
+export const COUNTRIES = new Set(JSON.parse(readFileSync(new URL('../src/countries.json', import.meta.url), 'utf8')))
+const TABLES = ['boards', 'budgets', 'surveys', 'followups']
+const UNASSIGNED = 'unassigned'
+
+// Matches free-text countries saved before travelers picked one from a list.
+function countryCode(text) {
+  const wanted = String(text ?? '').trim().toLowerCase()
+  if (!wanted) return null
+  for (const lang of ['en', 'kk', 'ru', 'ar']) {
+    const names = new Intl.DisplayNames(lang, { type: 'region' })
+    for (const code of COUNTRIES) if (code.toLowerCase() === wanted || names.of(code).toLowerCase() === wanted) return code
+  }
+  return null
+}
+
+export const STOPS = ['home', 'outbound', 'stay', 'return']
+
+// Older boards also held coordinates. Only the stop and its name are kept.
+function stops(cards) {
+  return STOPS.flatMap((id) => {
+    const card = cards.find((item) => item?.id === id)
+    return card ? [{ id, label: String(card.label ?? '').trim().slice(0, 24) }] : []
+  })
+}
+
+function tripDetails(survey) {
+  if (!survey) return null
+  const { homeCountry, language, month, partySize } = survey
+  return { homeCountry, language, month, partySize }
+}
+export const SOCIAL_LIMIT = 1000
+export const FOLLOW_UP_TASKS = ['docs', 'transport', 'stay']
 
 export function createStore(dir) {
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   chmodSync(dir, 0o700)
   const files = {
     users: join(dir, 'users.json'),
-    boards: join(dir, 'boards.json'),
-    budgets: join(dir, 'budgets.json'),
-    surveys: join(dir, 'surveys.json'),
-    corpus: join(dir, 'corpus.jsonl'),
+    nationalities: join(dir, 'nationalities'),
   }
-  for (const path of [...Object.values(files), join(dir, 'pepper'), join(dir, 'her-voice.sealed.json'), join(dir, 'show.sealed.json')]) {
+  mkdirSync(files.nationalities, { recursive: true, mode: 0o700 }); chmodSync(files.nationalities, 0o700)
+  for (const path of [files.users, join(dir, 'corpus.jsonl'), join(dir, 'pepper'), join(dir, 'her-voice.sealed.json'), join(dir, 'show.sealed.json')]) {
     if (existsSync(path)) chmodSync(path, 0o600)
   }
 
   function users() {
     return readJson(files.users, [])
   }
-  function boards() {
-    return readJson(files.boards, {})
+
+  // Each nationality has its own database. users.json only says which one holds a traveler.
+  const dbPath = (code) => join(files.nationalities, `${COUNTRIES.has(code) ? code : UNASSIGNED}.json`)
+  const dbCodes = () => readdirSync(files.nationalities).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5))
+  function readDb(code) {
+    const path = dbPath(code)
+    // A damaged database must stop the write, or the next save would erase it.
+    const db = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {}
+    return Object.fromEntries(TABLES.map((table) => [table, db[table] ?? {}]))
   }
-  function budgets() {
-    return readJson(files.budgets, {})
+  function writeDb(code, db) {
+    if (TABLES.some((table) => Object.keys(db[table]).length)) writeJson(dbPath(code), db)
+    else rmSync(dbPath(code), { force: true })
   }
-  function surveys() {
-    return readJson(files.surveys, {})
+  const homes = () => new Map(users().map((user) => [user.id, user.nationality ?? UNASSIGNED]))
+  const readOne = (table, id) => readDb(homes().get(id) ?? UNASSIGNED)[table][id]
+  function readAll(table) {
+    const where = homes()
+    const all = {}
+    for (const code of dbCodes()) {
+      for (const [id, value] of Object.entries(readDb(code)[table])) if ((where.get(id) ?? UNASSIGNED) === code) all[id] = value
+    }
+    return all
   }
-  function corpusCount() {
-    if (!existsSync(files.corpus)) return 0
-    const text = readFileSync(files.corpus, 'utf8').trim()
-    if (!text) return 0
-    return text.split('\n').length
+  function writeAll(table, all) {
+    const where = homes()
+    const groups = {}
+    for (const [id, value] of Object.entries(all)) (groups[where.get(id) ?? UNASSIGNED] ??= {})[id] = value
+    for (const code of new Set([...dbCodes(), ...Object.keys(groups)])) {
+      const db = readDb(code)
+      const next = groups[code] ?? {}
+      if (JSON.stringify(db[table]) === JSON.stringify(next)) continue
+      writeDb(code, { ...db, [table]: next })
+    }
   }
+  // Copy first, then repoint the account, then drop the old copy, so a crash loses nothing.
+  function moveTo(id, code) {
+    const list = users()
+    const user = list.find((item) => item.id === id)
+    if (!user || !COUNTRIES.has(code)) return false
+    const from = user.nationality ?? UNASSIGNED
+    if (from === code) return true
+    const source = readDb(from)
+    const target = readDb(code)
+    for (const table of TABLES) if (source[table][id] !== undefined) target[table][id] = source[table][id]
+    writeDb(code, target)
+    user.nationality = code
+    writeJson(files.users, list)
+    for (const table of TABLES) delete source[table][id]
+    writeDb(from, source)
+    return true
+  }
+
+  const legacy = TABLES.filter((table) => existsSync(join(dir, `${table}.json`)))
+  if (legacy.length) {
+    const backup = join(dir, 'backup-before-split')
+    mkdirSync(backup, { recursive: true, mode: 0o700 })
+    const list = users()
+    const old = Object.fromEntries(legacy.map((table) => [table, JSON.parse(readFileSync(join(dir, `${table}.json`), 'utf8'))]))
+    for (const user of list) user.nationality ??= countryCode(old.surveys?.[user.id]?.homeCountry) ?? undefined
+    const where = new Map(list.map((user) => [user.id, user.nationality ?? UNASSIGNED]))
+    for (const table of legacy) {
+      for (const [id, value] of Object.entries(old[table])) {
+        const code = where.get(id) ?? UNASSIGNED
+        const db = readDb(code)
+        db[table][id] ??= value
+        writeDb(code, db)
+      }
+    }
+    writeJson(files.users, list)
+    for (const table of legacy) renameSync(join(dir, `${table}.json`), join(backup, `${table}.json`))
+  }
+
+  const boards = () => readAll('boards')
+  const budgets = () => readAll('budgets')
+  const surveys = () => readAll('surveys')
 
   const pepper = loadPepper(dir)
   const dummyHash = hashPassword(randomBytes(18).toString('hex'))
@@ -82,6 +171,7 @@ export function createStore(dir) {
       id: user.id,
       role: user.role,
       onboarded: Boolean(user.onboarded),
+      nationality: user.nationality ?? null,
     }
   }
 
@@ -98,7 +188,7 @@ export function createStore(dir) {
         onboarded: true,
       }
       writeJson(files.users, [user])
-      writeJson(files.budgets, { [user.id]: { ...EMPTY_BUDGET } })
+      writeAll('budgets', { [user.id]: { ...EMPTY_BUDGET } })
       return publicUser(user)
     },
     rekeyDesk(email, password) {
@@ -148,7 +238,24 @@ export function createStore(dir) {
       return users().map((user) => ({
         ...publicUser(user),
         budgetTotal: budgetTotal(money[user.id] ?? EMPTY_BUDGET),
+        currency: money[user.id]?.currency ?? 'EUR',
       }))
+    },
+    // Accounts are keyed by provider identity only. They never join a password or admin account.
+    socialTraveler(identity) {
+      if (!identity) return null
+      const identityMac = createHmac('sha256', pepper).update(`identity:${identity}`).digest('hex')
+      const list = users()
+      const known = list.find((item) => item.identityMac === identityMac)
+      if (known) return known.role === 'traveler' ? publicUser(known) : null
+      if (list.filter((item) => item.identityMac).length >= SOCIAL_LIMIT) return null
+      const user = { id: `u${randomBytes(8).toString('hex')}`, identityMac, role: 'traveler', onboarded: false }
+      list.push(user)
+      writeJson(files.users, list)
+      const money = budgets()
+      money[user.id] = { ...EMPTY_BUDGET }
+      writeAll('budgets', money)
+      return publicUser(user)
     },
     createTraveler(email, password) {
       const list = users()
@@ -165,91 +272,101 @@ export function createStore(dir) {
       writeJson(files.users, list)
       const money = budgets()
       money[user.id] = { ...EMPTY_BUDGET }
-      writeJson(files.budgets, money)
+      writeAll('budgets', money)
       return publicUser(user)
     },
     completeOnboarding(id, input) {
       const list = users()
       const user = list.find((item) => item.id === id)
-      if (!user) return null
+      if (!user || !COUNTRIES.has(input.nationality)) return null
+      moveTo(id, input.nationality)
+      user.nationality = input.nationality
       user.onboarded = true
       writeJson(files.users, list)
-      const share = input.consentTrain === true && input.sharePlace === true && Number.isFinite(Number(input.lat)) && Number.isFinite(Number(input.lon))
       const survey = {
         homeCountry: String(input.homeCountry ?? '').slice(0, 80),
-        language: ['ar', 'en', 'de', 'kk', 'ru'].includes(input.language) ? input.language : 'en',
+        language: ['ar', 'en', 'kk', 'ru'].includes(input.language) ? input.language : 'en',
         month: '',
         partySize: 1,
-        consent: input.consentTrain === true,
-        lat: share ? Number(input.lat) : null,
-        lon: share ? Number(input.lon) : null,
       }
       const all = surveys()
       all[id] = survey
-      writeJson(files.surveys, all)
+      writeAll('surveys', all)
       const money = budgets()
       const band = Math.max(0, Math.floor(Number(input.budgetBand) || 0))
-      money[id] = { ...(money[id] ?? EMPTY_BUDGET), band }
-      writeJson(files.budgets, money)
+      money[id] = { ...EMPTY_BUDGET, ...(money[id] ?? {}), band, currency: CURRENCIES.includes(input.currency) ? input.currency : 'EUR' }
+      writeAll('budgets', money)
       return { user: publicUser(user), survey, budget: money[id] }
     },
-    budgetFor(id) {
-      return { ...EMPTY_BUDGET, ...(budgets()[id] ?? {}) }
+    setNationality(id, code) {
+      return moveTo(id, code) ? publicUser(users().find((item) => item.id === id)) : null
     },
-    saveBudget(id, input) {
+    budgetFor(id) {
+      return { ...EMPTY_BUDGET, ...(readOne('budgets', id) ?? {}) }
+    },
+    saveBudget(id, input, rate = null) {
       const money = budgets()
       const current = { ...EMPTY_BUDGET, ...(money[id] ?? {}) }
+      const currency = input?.currency ?? current.currency
+      if (!CURRENCIES.includes(currency)) return null
+      if (currency !== current.currency) {
+        if (current.band > 0 && !rate) return null
+        current.band = convert(current.band, current.currency, currency, rate)
+        current.currency = currency
+      }
       for (const key of ['transport', 'stay', 'food', 'buffer']) {
         const value = Math.floor(Number(input?.[key]))
         current[key] = Number.isFinite(value) && value > 0 ? value : 0
       }
       money[id] = current
-      writeJson(files.budgets, money)
+      writeAll('budgets', money)
       return current
     },
     surveyFor(id) {
-      return surveys()[id] ?? null
+      return tripDetails(readOne('surveys', id))
     },
     saveSurvey(id, input) {
-      const current = { ...(surveys()[id] ?? {}) }
+      const current = tripDetails(surveys()[id]) ?? {}
       current.month = String(input.month ?? '').slice(0, 40)
       const party = Math.floor(Number(input.partySize))
       current.partySize = Number.isFinite(party) && party > 0 ? party : 1
-      current.consent = input.consentTrain === true
-      if (!current.consent) {
-        current.lat = null
-        current.lon = null
-      }
       const all = surveys()
       all[id] = current
-      writeJson(files.surveys, all)
+      writeAll('surveys', all)
+      return current
+    },
+    followUpsFor(id) {
+      const saved = readOne('followups', id) ?? {}
+      return { done: saved.done ?? [], feedback: saved.feedback ?? null }
+    },
+    saveFollowUps(id, input) {
+      const all = readAll('followups')
+      const current = { done: [], feedback: null, ...all[id] }
+      if (input?.task !== undefined) {
+        if (!FOLLOW_UP_TASKS.includes(input.task) || typeof input.done !== 'boolean') return null
+        const rest = current.done.filter((task) => task !== input.task)
+        current.done = input.done ? [...rest, input.task] : rest
+      } else if (input?.feedback) {
+        const { rating, comment } = input.feedback
+        if (!Number.isInteger(rating) || rating < 1 || rating > 5) return null
+        current.feedback = { rating, comment: String(comment ?? '').trim().slice(0, 500), at: new Date().toISOString() }
+      } else return null
+      all[id] = current
+      writeAll('followups', all)
       return current
     },
     boardFor(id) {
-      const stored = boards()[id]
-      return Array.isArray(stored) ? stored : null
+      const stored = readOne('boards', id)
+      return Array.isArray(stored) ? stops(stored) : null
     },
     saveBoard(id, cards) {
       if (!Array.isArray(cards)) return null
       const all = boards()
-      all[id] = cards
-      writeJson(files.boards, all)
-      return cards
+      const next = stops(cards)
+      if (!next.length) return null
+      all[id] = next
+      writeAll('boards', all)
+      return next
     },
-    appendCorpus(record) {
-      if (!shouldRecord(record?.consent)) return false
-      if (corpusCount() >= CORPUS_LIMIT) return false
-      const line = {
-        at: new Date().toISOString(),
-        userId: record.userId,
-        space: record.space,
-        structures: record.structures,
-        envelope: record.envelope ?? null,
-      }
-      appendFileSync(files.corpus, `${JSON.stringify(line)}\n`, 'utf8')
-      chmodSync(files.corpus, 0o600)
-      return true
-    },
-    corpusCount,
   }
 }

@@ -4,14 +4,18 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --port 5174 --strictPort",
-    "test": "node --test"
+    "dev": "node server/dev.mjs",
+    "backend": "node server/backend.mjs",
+    "test": "node --test \"test/*.test.mjs\"",
+    "test:e2e": "playwright test",
+    "build": "tsc --noEmit && vite build"
   },
   "dependencies": {
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.4",
